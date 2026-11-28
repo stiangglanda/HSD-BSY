@@ -1,115 +1,211 @@
 #define _DEFAULT_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
-#include <dirent.h>
 #include <string.h>
-#include <errno.h>
-#include <assert.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include "FindFile.h"
 
-// valgrind --leak-check=full ./ScanDir /home
+// valgrind --leak-check=full ./FindFileTest
+// Output goes to stdout, error messages to stderr.
+// Every test prints what it expects, so the result can be checked by eye.
 
-//Fehlerkonstanten und -texte
-static short const SEL_OK = 1;
-static short const SEL_NOK = 0;
-s//tatic short const GREATER = 1;
-static short const EQUAL = 0;
-//static short const LESS = -1;
+static char root[64];   //temporary test tree
 
-static char const* const cUsageCmd = "usage: scandir [directory]\n";
-static char const* const cErrScanDir = "error in scandir";
-
-
-//Implementierung einer Select-Funktion: Filtert den aktuellen (.) und den
-//uebergeordneten Verzeichniseintrag (..) heraus
-static int Select(struct dirent const* dir)
+//creates an empty file <root>/<rel>
+static void MakeFile(char const* rel)
 {
-   assert(dir != 0);
-
-   //to do #2
-   if(strcmp(dir->d_name, ".") == EQUAL || strcmp(dir->d_name, "..") == EQUAL)
-   {
-      return SEL_NOK;
-   }
-   return SEL_OK;
+   char path[256];
+   snprintf(path, sizeof(path), "%s/%s", root, rel);
+   FILE* f = fopen(path, "w");
+   if(f != 0) { fclose(f); }
 }
 
-
-//selektiert alle Dateien im Verzeichnis
-static int SelectFiles(struct dirent const* dir)
+//creates the directory <root>/<rel>
+static void MakeDir(char const* rel)
 {
-   assert(dir != 0);
-   return (dir->d_type == DT_REG) ? SEL_OK : SEL_NOK;
+   char path[256];
+   snprintf(path, sizeof(path), "%s/%s", root, rel);
+   mkdir(path, 0755);
 }
 
-
-//Implementierung einer Sortierfunktion: sortiert die Eintraege umgekehrt
-//nach der Laenge des Dateinamens
-//allgemein: left < right -> -1
-//           left = right ->  0
-//           left > right ->  1
-static int SortByLen(struct dirent const** left,
-                     struct dirent const** right)
+//builds the full path <root>/<rel> into buf
+static char* Path(char* buf, size_t size, char const* rel)
 {
-   assert(left != 0 && right != 0 && *left != 0 && *right != 0);
-
-   //to do #4
-   int const lenLeft = (int)strlen((*left)->d_name);
-   int const lenRight = (int)strlen((*right)->d_name);
-
-   return lenRight - lenLeft;
+   snprintf(buf, size, "%s/%s", root, rel);
+   return buf;
 }
 
-
-int main (int argc, char **argv)
+static void Test(char const* title, char const* expected)
 {
-   char const * dirName = ".";  //aktuelles Working-Verzeichnis;
+   printf("\n=== %s\n    expected: %s\n", title, expected);
+   fflush(stdout);
+}
 
-   if (argc > 2)
+//Test tree:
+//  a/main.c  a/sub/main.c  a/sub/deep/main.c  a/other.c
+//  b/main.c  b/target.c/ (a DIRECTORY named like a file)  b/target.c/inner.txt
+//  c/        (empty)
+//  locked/   (no read permission) locked/main.c
+static void BuildTree(void)
+{
+   strcpy(root, "/tmp/findfileXXXXXX");
+   if(mkdtemp(root) == 0) { perror("mkdtemp"); exit(EXIT_FAILURE); }
+
+   MakeDir("a"); MakeDir("a/sub"); MakeDir("a/sub/deep");
+   MakeFile("a/main.c"); MakeFile("a/sub/main.c");
+   MakeFile("a/sub/deep/main.c"); MakeFile("a/other.c");
+   MakeDir("b"); MakeFile("b/main.c");
+   MakeDir("b/target.c"); MakeFile("b/target.c/inner.txt");
+   MakeDir("c");
+   MakeDir("locked"); MakeFile("locked/main.c");
+   chmod("locked", 0000);   //has no effect when run as root
+}
+
+static void DeleteTree(void)
+{
+   char cmd[128];
+   char path[256];
+   chmod(Path(path, sizeof(path), "locked"), 0755);
+   snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+   if(system(cmd) != 0) { fputs("cleanup failed\n", stderr); }
+}
+
+int main(void)
+{
+   char a[256], b[256], c[256], locked[256], none[256];
+   BuildTree();
+   Path(a, sizeof(a), "a");
+   Path(b, sizeof(b), "b");
+   Path(c, sizeof(c), "c");
+   Path(locked, sizeof(locked), "locked");
+   Path(none, sizeof(none), "does/not/exist");
+
+   //---- default path ----
+   Test("1. default: one directory, file found in all levels",
+        "a/main.c, a/sub/main.c, a/sub/deep/main.c");
+   AddDirectory(a);
+   FindFile("main.c");
+
+   Test("2. default: second directory, each searched in order",
+        "3 hits in a, then 1 hit in b");
+   AddDirectory(b);
+   FindFile("main.c");
+
+   Test("3. file not found: only the header line per directory",
+        "two header lines, no hits");
+   FindFile("nothing.c");
+
+   //---- search edge cases ----
+   Test("4. directory with the same name as the file is not a hit",
+        "no hit for b/target.c");
+   FindFile("target.c");
+
+   Test("5. file name with a path part never matches",
+        "no hits");
+   FindFile("sub/main.c");
+
+   Test("6. empty file name",
+        "no hits");
+   FindFile("");
+
+   Test("7. FindFile(NULL)",
+        "stderr: NULL as parameter, nothing on stdout");
+   FindFile(0);
+
+   //---- add edge cases ----
+   Test("8. same directory added twice: searched twice",
+        "a is searched twice (6 hits in a, 1 in b)");
+   AddDirectory(a);
+   FindFile("main.c");
+
+   Test("9. AddDirectory(NULL)",
+        "stderr: NULL as parameter, list unchanged");
+   AddDirectory(0);
+
+   Test("10. empty directory",
+        "header line only");
+   RemoveAll();
+   AddDirectory(c);
+   FindFile("main.c");
+
+   Test("11. directory that does not exist",
+        "header line + stderr: error in ftw: No such file or directory");
+   RemoveAll();
+   AddDirectory(none);
+   FindFile("main.c");
+
+   Test("12. directory without read permission",
+        "stderr: no access (not as root; as root the file is found)");
+   RemoveAll();
+   AddDirectory(locked);
+   FindFile("main.c");
+
+   //---- remove edge cases ----
+   Test("13. RemoveDirectory of the middle entry (list shifts up)",
+        "a and c remain: 3 hits in a, nothing in c");
+   RemoveAll();
+   AddDirectory(a); AddDirectory(b); AddDirectory(c);
+   RemoveDirectory(b);
+   FindFile("main.c");
+
+   Test("14. RemoveDirectory removes every duplicate",
+        "only c remains: one header line");
+   AddDirectory(a); AddDirectory(a);
+   RemoveDirectory(a);
+   FindFile("main.c");
+
+   Test("15. RemoveDirectory of a directory not in the list",
+        "stderr: directory not in list");
+   RemoveDirectory(b);
+
+   Test("16. RemoveDirectory(NULL)",
+        "stderr: NULL as parameter");
+   RemoveDirectory(0);
+
+   Test("17. RemoveDirectory on an empty list",
+        "stderr: directory not in list");
+   RemoveAll();
+   RemoveDirectory(a);
+
+   Test("18. FindFile on an empty list",
+        "no output at all");
+   FindFile("main.c");
+
+   Test("19. RemoveAll on an empty list (twice)",
+        "no output, no crash");
+   RemoveAll();
+   RemoveAll();
+
+   //---- capacity ----
+   Test("20. list full: 10 entries ok, the 11th and 12th are rejected",
+        "2 x stderr: directory list full; 10 header lines");
+   for(int i = 0; i < 12; ++i)
    {
-      fputs(cUsageCmd,stderr);
-      return EXIT_FAILURE;
+      AddDirectory(c);
    }
+   FindFile("main.c");
 
-   //lesen des Kommandozeilen-Parameters
-   if (argc == 2)
+   Test("21. after a removal there is room again",
+        "no error; 10 header lines again");
+   RemoveDirectory(c);   //removes all 10 duplicates
+   for(int i = 0; i < 10; ++i)
    {
-      dirName = argv[1];
+      AddDirectory(c);
    }
+   FindFile("main.c");
 
-   //Lesen des angegebenen Verzeichnisses
-   errno = 0;
-   struct dirent **namelist = 0;
+   //---- the 'a' string is copied, so changing it must not matter ----
+   Test("22. caller changes its string after AddDirectory",
+        "search still runs in a: 3 hits");
+   RemoveAll();
+   char tmp[256];
+   strcpy(tmp, a);
+   AddDirectory(tmp);
+   strcpy(tmp, "garbage");
+   FindFile("main.c");
 
-   //to do #1
-   // Variante 1
-   //int numOfEntries = scandir(dirName, &namelist, nullptr, alphasort);
-
-   // Variante 2 -> mit function pointer auf 'Select'
-   //int numOfEntries = scandir(dirName, &namelist, Select, alphasort);
-
-   // Variante 3 -> mit function pointer auf 'Select' und SortByLen
-   int numOfEntries = scandir(dirName, &namelist, Select, SortByLen);
-
-   // Variante 4 -> mit function pointer auf 'SelectFiles' und SortByLen
-   int numOfEntries = scandir(dirName, &namelist, SelectFiles, SortByLen);
-   if(errno){
-      perror(cErrScanDir);
-      return EXIT_FAILURE;
-   }
-
-   printf("Anzahl der Eintraege: %s: %d\n", dirName, numOfEntries);
-
-   //Ausgabe der Eintraege
-   if(numOfEntries > 0)
-   {
-      puts("Die Eintraege:");
-      for(int i = 0; i < numOfEntries; ++i)
-      {
-         printf(" %s -> %ld\n", namelist[i]->d_name, namelist[i]->d_ino);
-         free(namelist[i]);
-      }
-      free(namelist);
-   }
-
+   RemoveAll();
+   DeleteTree();
    return EXIT_SUCCESS;
 }
