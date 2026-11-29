@@ -7,8 +7,6 @@
 #include <ftw.h>
 #include "FindFile.h"
 
-// valgrind --leak-check=full ./FindFileTest
-
 //constants
 static int const MAX_DIRS = 10;       //maximum number of stored directories
 static int const MAX_OPEN_FD = 10;    //directories ftw may keep open at once
@@ -23,17 +21,14 @@ static char const* const cErrNoDir   = "error: directory not in list: %s\n";
 static char const* const cErrFtw     = "error in ftw";
 static char const* const cErrAccess  = "error: no access to directory: %s\n";
 
-//directory list (state of the module)
+// Directory list
 static char* dirList[10];
 static int dirCount = 0;
-
-//ftw cannot pass own parameters to its callback,
-//so the searched file name is kept in a file-scope variable
+   
+// ftw cannot pass custom parameters to its callback.
 static char const* searchName = 0;
 
-
-//callback for ftw: called once for every entry in the tree
-//a result != 0 would stop ftw, so we always return CONTINUE
+// Callback for ftw. CONTINUE keeps the traversal running.
 static int CheckEntry(char const* path, struct stat const* sb, int typeFlag)
 {
    assert(path != 0);
@@ -130,7 +125,7 @@ void RemoveDirectory(char const* dir)
          }
          --dirCount;
          found = 1;
-         //i stays the same: the entry that moved up must be checked too
+         //i stays the same the entry that moved up must be checked too
       }
       else
       {
