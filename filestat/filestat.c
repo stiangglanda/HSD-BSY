@@ -60,6 +60,17 @@ static void CreateFile(char const * const fileName)
    //anzeigen der Rechte der erzeugten Datei
    
 	// to do #2
+   struct stat fileAttr;
+   if (fstat(fd, &fileAttr) == ERR)
+   {
+      perror(ERR_STAT);
+      close(fd);
+      return;
+   }
+
+   char rwx[10] = {0};
+   GetRights(fileAttr.st_mode, rwx);
+   printf("\nFile: %s: %s\n", fileName, rwx);
 
    if (close(fd) == ERR)
    {
@@ -150,7 +161,7 @@ int main () {
          printf("%s]\n", rwx);
       }
 
-      FreeNameList(&namelist, entries);
+      //FreeNameList(&namelist, entries);
    }
 
 	//allokierten Speicher fuer namelist freigeben
@@ -159,6 +170,31 @@ int main () {
 	//Arbeiten mit der Dateikreierungsmaske umask
 	
 	// to do #3
+   //Sie legt fest welche rechte beim Anlegen einer Datei/Verzeichnis nicht zu vergeben sind
+   // auch wenn sie explizit beim Erzeugen gefordert werden!
+
+   //liefert den aktuellen Modus und setzt den Null-Modus
+   mode_t m = umask(0);
+   char rwx[10] = {0};
+   GetRights(m, rwx);
+   printf("\nDateikreierungsmaske: %s\n", rwx);
+
+   mode_t modeNull = unmask(m);
+   GetRights(modeNull, rwx);
+   printf("Dateikreierungsmaske null mode: %s\n", rwx);
+
+   CreateFile("testumask");
+
+   umask(modeNull);
+   CreateFile("hugo");
+
+   //Rechte fuer user sperren
+   umask(S_IRWXU);
+   CreateFile("maxi");
+
+   remove("testumask");
+   remove("hugo");
+   remove("maxi");
 
    return EXIT_SUCCESS;
 }
