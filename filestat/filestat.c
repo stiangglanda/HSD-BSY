@@ -111,6 +111,47 @@ int main () {
 	//Eintraege durchlaufen und Ausgabe der Dateiattribute
 
 	// to do #1
+   for(int i=0; i<entries; ++i)
+   {
+      struct stat attr;
+      if (stat(namelist[i]->d_name, &attr) == ERR)
+      {
+         perror(ERR_STAT);
+      }
+      else
+      {
+         //dateiart erfragen
+         //S_ISREG() -> Makro aus sys/stat.h zur bestimmung der dateiart
+         if (S_ISREG(attr.st_mode))
+         {
+            printf("Regulaere Datei    :");
+         }         
+         else if (S_ISDIR(attr.st_mode))
+         {
+            printf("Verzeichnis:");
+         }
+         else if (S_ISCHR(attr.st_mode))
+         {
+            printf("Zeichenorientierte datei        :");
+         }
+         else if (S_ISBLK(attr.st_mode))
+         {
+            printf("Blockorientierte Datei          :");
+         }
+         else
+         {
+            printf("unbekannte Dateiart    :");
+         }
+         printf("%-40s [", namelist[i]->d_name);
+
+         //zugriffsrechte erfragen
+         char rwx[10] = {0};
+         GetRights(attr.st_mode, rwx);
+         printf("%s]\n", rwx);
+      }
+
+      FreeNameList(&namelist, entries);
+   }
 
 	//allokierten Speicher fuer namelist freigeben
 	FreeNameList(&namelist,entries);
